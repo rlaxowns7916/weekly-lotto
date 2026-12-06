@@ -135,4 +135,17 @@ describe('deposit/browser/actions/balance', () => {
 
     await expect(readDepositBalance(page)).resolves.toBe(25000);
   });
+
+  // page.evaluate가 내비게이션 등으로 예외를 던진 경우에도 DOM placeholder '0'으로 폴백하면 안 된다.
+  it('returns null instead of reading stale DOM 0 when page.evaluate throws', async () => {
+    const [firstCandidate] = depositSelectors.balanceCandidates;
+    const { page, textContentCalls } = createPageMock({
+      elementText: { [firstCandidate]: '0' },
+      siteApiResult: { available: true, data: null },
+      pageBroken: true,
+    });
+
+    await expect(readDepositBalance(page)).resolves.toBeNull();
+    expect(textContentCalls).toEqual([]);
+  });
 });

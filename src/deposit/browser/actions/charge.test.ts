@@ -290,4 +290,31 @@ describe('deposit/browser/actions/charge', () => {
     expect(settled.result?.balance).toEqual({ before: 10000, after: 30000 });
     expect(inputPasswordMock).toHaveBeenCalledTimes(1);
   });
+
+  it('fails fast without retrying when a blocking maintenance alert popup is shown', async () => {
+    const page = createPageMock();
+    const originalLocator = page.locator as ReturnType<typeof vi.fn>;
+    (page as unknown as { locator: ReturnType<typeof vi.fn> }).locator = vi.fn((selector: string) => {
+      if (selector === depositSelectors.blockingAlertBody) {
+        return {
+          first() {
+            return this;
+          },
+          isVisible: vi.fn(async () => true),
+          textContent: vi.fn(
+            async () => '매일 23:55분 부터 ~ 00:10분 까지 은행 정기점검 시간으로 이용이 불가합니다.'
+          ),
+        };
+      }
+      return originalLocator(selector);
+    });
+
+    const settled = await runChargeSkippingBackoff(page);
+
+    expect(settled.ok).toBe(false);
+    expect((settled.error as { code?: string }).code).toBe('DEPOSIT_CHARGE_FAILED');
+    expect((settled.error as { retryable?: boolean }).retryable).toBe(false);
+    expect((settled.error as { message?: string }).message).toContain('은행 정기점검');
+    expect(inputPasswordMock).not.toHaveBeenCalled();
+  });
 });

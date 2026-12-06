@@ -21,6 +21,9 @@ export const depositSelectors = {
   chargeCompleteDialog: 'text=예치금 충전이 완료되었습니다.',
   chargeCompleteConfirmButton: 'button:has-text("확인")',
 
+  // 점검/충전불가 알림 팝업 (실측 확인됨: 매일 23:55~00:10 은행 정기점검 등)
+  blockingAlertBody: '.popup-wrap.on.msgPop .pop-body',
+
   // 충전 내역 조회 (스크린샷에서 확인됨)
   chargeHistoryTab: 'text=충전 내역 조회',
   chargeHistoryEntry: 'text=간편충전',

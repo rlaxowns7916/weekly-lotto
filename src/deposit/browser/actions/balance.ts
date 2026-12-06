@@ -70,7 +70,9 @@ async function probeBalanceViaSiteApi(page: Page): Promise<SiteBalanceProbeResul
       });
     }, SITE_API_TIMEOUT_MS);
   } catch {
-    return { available: false, data: null };
+    // 실제 브라우저에서 page.evaluate 자체가 실패(예: 내비게이션 중 컨텍스트 소멸)한 경우
+    // DOM placeholder('0') 폴백으로 오독하지 않도록 API 경로 실패로 취급한다.
+    return { available: true, data: null };
   }
 }
 
