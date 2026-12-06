@@ -9,9 +9,52 @@ import type { Page } from 'playwright';
 import type { PurchasedTicket } from '../../domain/ticket.js';
 import { purchaseSelectors } from '../selectors.js';
 import { saveErrorScreenshot } from '../../../shared/browser/context.js';
-import { AppError } from '../../../shared/utils/error.js';
+import { AppError, getErrorMessage } from '../../../shared/utils/error.js';
 import { withRetry } from '../../../shared/utils/retry.js';
 import { verifyRecentPurchase, checkRecentPurchase } from './check-purchase.js';
+
+function shouldRetryPurchase(error: unknown): boolean {
+  if (error instanceof AppError) {
+    return error.retryable;
+  }
+  const message = getErrorMessage(error).toLowerCase();
+  return (
+    message.includes('timeout') ||
+    message.includes('net::') ||
+    message.includes('connection') ||
+    message.includes('network')
+  );
+}
+
+/**
+ * 구매 페이지 이동 후 자동 추가 버튼이 뜰 때까지 기다린다.
+ * 비판매 시간대(00:00~06:00 KST) 안내 팝업이 뜨면 재시도하지 않고 즉시 종료한다.
+ */
+async function waitForPurchasePageReady(page: Page) {
+  console.log('구매 페이지로 이동 중...');
+  await page.goto(purchaseSelectors.purchaseUrl, { timeout: 60000 });
+  await page.waitForLoadState('domcontentloaded', { timeout: 60000 });
+  console.log(`페이지 로드 완료 - URL: ${page.url()}`);
+
+  const autoNumberButton = page.locator(purchaseSelectors.autoNumberButton.selector);
+  const salesClosedNotice = page.locator(purchaseSelectors.salesClosedNotice).first();
+
+  const outcome = await Promise.race([
+    autoNumberButton.waitFor({ state: 'visible', timeout: 30000 }).then(() => 'ready' as const),
+    salesClosedNotice.waitFor({ state: 'visible', timeout: 30000 }).then(() => 'closed' as const),
+  ]);
+
+  if (outcome === 'closed') {
+    throw new AppError({
+      code: 'DOM_SELECTOR_NOT_VISIBLE',
+      category: 'BUSINESS',
+      retryable: false,
+      message: '로또6/45 구매 불가: 현재 시간은 판매시간이 아닙니다 (06:00~24:00 KST 외 시간대)',
+    });
+  }
+
+  return autoNumberButton;
+}
 
 /**
  * 구매 액션 수행 (실제 구매)
@@ -21,15 +64,10 @@ import { verifyRecentPurchase, checkRecentPurchase } from './check-purchase.js';
 async function executePurchase(page: Page): Promise<void> {
   console.log('\n========== 구매 실행 시작 ==========');
 
-  // 1. 구매 페이지로 이동
-  console.log('구매 페이지로 이동 중...');
-  await page.goto(purchaseSelectors.purchaseUrl, { timeout: 60000 });
-  await page.waitForLoadState('domcontentloaded', { timeout: 60000 });
-  console.log(`페이지 로드 완료 - URL: ${page.url()}`);
+  // 1. 구매 페이지로 이동 + 판매시간 확인
+  const autoNumberButton = await waitForPurchasePageReady(page);
 
   // 2. 자동 1매 추가 버튼 클릭
-  const autoNumberButton = page.locator(purchaseSelectors.autoNumberButton.selector);
-  await autoNumberButton.waitFor({ state: 'visible', timeout: 30000 });
   console.log('자동 1매 추가 버튼 클릭...');
   await autoNumberButton.click();
   await page.waitForTimeout(1000);
@@ -109,6 +147,7 @@ export async function purchaseLotto(
         maxRetries: 3,
         baseDelayMs: 2000,
         maxDelayMs: 15000,
+        shouldRetry: shouldRetryPurchase,
       },
     );
 
@@ -146,15 +185,10 @@ async function executeDryRun(page: Page): Promise<PurchasedTicket[]> {
   return await withRetry(
     async () => {
       try {
-        // 1. 구매 페이지로 이동
-        console.log('구매 페이지로 이동 중...');
-        await page.goto(purchaseSelectors.purchaseUrl, { timeout: 60000 });
-        await page.waitForLoadState('domcontentloaded', { timeout: 60000 });
-        console.log(`페이지 로드 완료 - URL: ${page.url()}`);
+        // 1. 구매 페이지로 이동 + 판매시간 확인
+        const autoNumberButton = await waitForPurchasePageReady(page);
 
         // 2. 자동 1매 추가 버튼 클릭
-        const autoNumberButton = page.locator(purchaseSelectors.autoNumberButton.selector);
-        await autoNumberButton.waitFor({ state: 'visible', timeout: 30000 });
         console.log('자동 1매 추가 버튼 클릭...');
         await autoNumberButton.click();
         await page.waitForTimeout(1000);
@@ -192,6 +226,7 @@ async function executeDryRun(page: Page): Promise<PurchasedTicket[]> {
       maxRetries: 3,
       baseDelayMs: 2000,
       maxDelayMs: 15000,
+      shouldRetry: shouldRetryPurchase,
     },
   );
 }

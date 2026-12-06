@@ -10,40 +10,107 @@
  * 3. 구매 후 최종 검증 (5분 이내 구매 내역 확인)
  */
 
-import type { Page } from 'playwright';
+import type { Dialog, Page } from 'playwright';
 import type { PurchasedPensionTicket, PensionGroup } from '../../domain/ticket.js';
 import { purchaseSelectors, getGroupByDayOfWeek, getDayName } from '../selectors.js';
 import { saveErrorScreenshot } from '../../../shared/browser/context.js';
-import { AppError } from '../../../shared/utils/error.js';
+import { AppError, getErrorMessage } from '../../../shared/utils/error.js';
 import { withRetry } from '../../../shared/utils/retry.js';
 import { verifyRecentPurchase, checkRecentPurchase } from './check-purchase.js';
 
+function shouldRetryPurchase(error: unknown): boolean {
+  if (error instanceof AppError) {
+    return error.retryable;
+  }
+  const message = getErrorMessage(error).toLowerCase();
+  return (
+    message.includes('timeout') ||
+    message.includes('net::') ||
+    message.includes('connection') ||
+    message.includes('network')
+  );
+}
+
 /**
- * 구매 액션만 수행 (검증 없이)
+ * 구매 페이지 이동 후 조/자동번호 선택까지 수행한다.
+ * 목요일 추첨 마감(17:00 이후) 등 비판매 시간대에 알림 다이얼로그가 뜨거나
+ * 조 선택 패널이 열리지 않으면 재시도 없이 즉시 중단한다.
  */
-async function executePurchase(page: Page, selectedGroup: PensionGroup): Promise<void> {
+async function selectPensionAutoNumbers(page: Page, selectedGroup: PensionGroup): Promise<void> {
   // 1. 구매 페이지로 직접 이동 (el.dhlottery.co.kr 모바일)
   console.log('구매 페이지로 이동 중...');
   await page.goto(purchaseSelectors.purchaseUrl, { timeout: 60000 });
   await page.waitForLoadState('domcontentloaded', { timeout: 60000 });
   console.log(`페이지 로드 완료 - URL: ${page.url()}`);
 
-  // 2. 번호 선택하기 클릭
-  console.log('번호 선택하기 클릭...');
-  await page.getByRole('link', { name: '+ 번호 선택하기' }).click();
+  let blockingDialogMessage: string | null = null;
+  const onDialog = async (dialog: Dialog) => {
+    blockingDialogMessage = dialog.message();
+    console.log(`Dialog: ${blockingDialogMessage}`);
+    await dialog.accept().catch(() => undefined);
+  };
+  page.on('dialog', onDialog);
 
-  // 3. 조 선택
-  console.log(`${selectedGroup}조 선택 중...`);
-  await page.getByText(`${selectedGroup}조`, { exact: true }).click();
-  console.log(`${selectedGroup}조 선택 완료`);
+  try {
+    // 2. 번호 선택하기 클릭
+    console.log('번호 선택하기 클릭...');
+    await page.getByRole('link', { name: '+ 번호 선택하기' }).click();
 
-  // 4. 자동번호 클릭
-  console.log('자동번호 클릭...');
-  await page.getByRole('link', { name: '자동번호' }).click();
+    if (blockingDialogMessage) {
+      throw new AppError({
+        code: 'DOM_SELECTOR_NOT_VISIBLE',
+        category: 'BUSINESS',
+        retryable: false,
+        message: `연금복권720+ 구매 불가: ${blockingDialogMessage}`,
+      });
+    }
 
-  // 5. 선택완료 클릭
-  console.log('선택완료 클릭...');
-  await page.getByRole('link', { name: '선택완료' }).click();
+    // 3. 조 선택
+    console.log(`${selectedGroup}조 선택 중...`);
+    const groupOption = page.getByText(`${selectedGroup}조`, { exact: true });
+    const isGroupVisible = await groupOption
+      .waitFor({ state: 'visible', timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+
+    if (blockingDialogMessage) {
+      throw new AppError({
+        code: 'DOM_SELECTOR_NOT_VISIBLE',
+        category: 'BUSINESS',
+        retryable: false,
+        message: `연금복권720+ 구매 불가: ${blockingDialogMessage}`,
+      });
+    }
+
+    if (!isGroupVisible) {
+      throw new AppError({
+        code: 'DOM_SELECTOR_NOT_VISIBLE',
+        category: 'BUSINESS',
+        retryable: false,
+        message: `연금복권720+ 구매 불가: ${selectedGroup}조 선택 UI가 표시되지 않았습니다 (판매 마감 또는 점검 시간대일 수 있습니다)`,
+      });
+    }
+
+    await groupOption.click();
+    console.log(`${selectedGroup}조 선택 완료`);
+
+    // 4. 자동번호 클릭
+    console.log('자동번호 클릭...');
+    await page.getByRole('link', { name: '자동번호' }).click();
+
+    // 5. 선택완료 클릭
+    console.log('선택완료 클릭...');
+    await page.getByRole('link', { name: '선택완료' }).click();
+  } finally {
+    page.off('dialog', onDialog);
+  }
+}
+
+/**
+ * 구매 액션만 수행 (검증 없이)
+ */
+async function executePurchase(page: Page, selectedGroup: PensionGroup): Promise<void> {
+  await selectPensionAutoNumbers(page, selectedGroup);
 
   // 6. 구매하기 클릭 (dialog 처리)
   console.log('구매하기 클릭...');
@@ -105,6 +172,7 @@ export async function purchasePension(
         maxRetries: 3,
         baseDelayMs: 2000,
         maxDelayMs: 15000,
+        shouldRetry: shouldRetryPurchase,
       }
     );
 
@@ -141,28 +209,7 @@ async function executeDryRun(page: Page, selectedGroup: PensionGroup): Promise<P
   return await withRetry(
     async () => {
       try {
-        // 1. 구매 페이지로 직접 이동
-        console.log('구매 페이지로 이동 중...');
-        await page.goto(purchaseSelectors.purchaseUrl, { timeout: 60000 });
-        await page.waitForLoadState('domcontentloaded', { timeout: 60000 });
-        console.log(`페이지 로드 완료 - URL: ${page.url()}`);
-
-        // 2. 번호 선택하기 클릭
-        console.log('번호 선택하기 클릭...');
-        await page.getByRole('link', { name: '+ 번호 선택하기' }).click();
-
-        // 3. 조 선택
-        console.log(`${selectedGroup}조 선택 중...`);
-        await page.getByText(`${selectedGroup}조`, { exact: true }).click();
-        console.log(`${selectedGroup}조 선택 완료`);
-
-        // 4. 자동번호 클릭
-        console.log('자동번호 클릭...');
-        await page.getByRole('link', { name: '자동번호' }).click();
-
-        // 5. 선택완료 클릭
-        console.log('선택완료 클릭...');
-        await page.getByRole('link', { name: '선택완료' }).click();
+        await selectPensionAutoNumbers(page, selectedGroup);
 
         // DRY RUN: 여기서 멈춤
         console.log('🔸 DRY RUN 모드: 구매하기 버튼 클릭 전 멈춤');
@@ -178,6 +225,7 @@ async function executeDryRun(page: Page, selectedGroup: PensionGroup): Promise<P
       maxRetries: 3,
       baseDelayMs: 2000,
       maxDelayMs: 15000,
+      shouldRetry: shouldRetryPurchase,
     }
   );
 }

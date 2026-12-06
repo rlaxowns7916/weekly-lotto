@@ -34,7 +34,7 @@ test.describe('로그인 테스트', () => {
     await page.goto(HOME_URL, { timeout: 60000 });
     await page.waitForLoadState('domcontentloaded');
     await page.goto(LOGIN_URL, { timeout: 60000 });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
     await skipIfSiteMaintenance(page, testInfo, '로그인 페이지');
   });
 
@@ -75,7 +75,7 @@ test.describe('로그인 테스트', () => {
 
     // 로그인 성공 확인: 로그아웃 버튼이 표시되거나 URL이 로그인 페이지가 아님
     const result = await Promise.race([
-      page.getByRole('button', { name: '로그아웃' })
+      page.locator('#logoutBtn')
         .waitFor({ state: 'visible', timeout: 60000 })
         .then(() => 'success' as const),
       page.waitForURL((url) => !url.href.includes('login'), { timeout: 60000 })

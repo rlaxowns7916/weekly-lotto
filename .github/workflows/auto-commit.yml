@@ -2,8 +2,8 @@ name: Auto Commit
 
 on:
   schedule:
-    # 매주 일요일 00:00 UTC (09:00 KST)
-    - cron: '0 0 * * 0'
+    # 매주 일요일 00:37 UTC (09:37 KST) - 정각(:00) 큐 혼잡 회피
+    - cron: '37 0 * * 0'
 
   # 수동 실행 가능
   workflow_dispatch:
@@ -16,6 +16,7 @@ env:
 jobs:
   auto-commit:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
 

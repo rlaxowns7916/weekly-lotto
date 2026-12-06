@@ -25,13 +25,14 @@ export const depositSelectors = {
   chargeHistoryTab: 'text=충전 내역 조회',
   chargeHistoryEntry: 'text=간편충전',
 
-  // 예치금 잔액 (mndpChrg에서 실측 확인됨)
-  //   <div class="list-charge-wrap">
-  //     <span class="txt-title gray">예치금</span>
-  //     <span class="txt-amount"><span id="tooltipTotalAmt">0</span>원</span>
-  // 순서대로 시도하고 모두 실패하면 본문 텍스트 스캔으로 폴백한다.
+  // 예치금 잔액 (mndpChrg 실측 확인)
+  // 주의: #tooltipTotalAmt / #navTotalAmt는 초기 DOM에 `0` placeholder가 들어 있고
+  // 사용자가 툴팁(.mypage-tooltip)이나 전체메뉴(.ham)를 클릭할 때만 cmmUtil.getUserMndp로 채워진다.
+  // 따라서 1순위는 브라우저 컨텍스트에서 cmmUtil.getUserMndp를 직접 호출해 읽고,
+  // 아래 셀렉터들은 DOM 폴백 경로로만 사용한다.
   balanceCandidates: [
     '#tooltipTotalAmt',
+    '#navTotalAmt',
     '.list-charge-wrap .txt-amount',
     '.txt-amount',
   ],

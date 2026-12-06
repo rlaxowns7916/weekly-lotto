@@ -77,6 +77,65 @@ export function parseAmountText(text: string): number | null {
   return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
+const MNDP_COMPONENT_FIELDS = [
+  ['pntDpstAmt', 'pntTkmnyAmt'],
+  ['ncsblDpstAmt', 'ncsblTkmnyAmt'],
+  ['csblDpstAmt', 'csblTkmnyAmt'],
+] as const;
+
+function toNonNegativeNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string') {
+    return parseAmountText(value);
+  }
+  return null;
+}
+
+/**
+ * 동행복권 `cmmUtil.getUserMndp` 응답 객체에서 총 예치금 잔액(원)을 추출한다.
+ *
+ * `navL.fn_selectResource`는 `totalAmt`를 사용하고, `topL.fn_selectMypageTooltip`은
+ * 포인트/비현금성/현금성 입출금 차액 합계를 사용한다. 두 경로를 모두 지원한다.
+ */
+export function extractMndpTotalAmount(userMndp: unknown): number | null {
+  if (!userMndp || typeof userMndp !== 'object') {
+    return null;
+  }
+
+  const record = userMndp as Record<string, unknown>;
+  const directTotal = toNonNegativeNumber(record.totalAmt);
+  if (directTotal !== null) {
+    return directTotal;
+  }
+
+  let hasComponentField = false;
+  let total = 0;
+
+  for (const [depositKey, withdrawKey] of MNDP_COMPONENT_FIELDS) {
+    const hasDeposit = record[depositKey] !== undefined && record[depositKey] !== null;
+    const hasWithdraw = record[withdrawKey] !== undefined && record[withdrawKey] !== null;
+    if (!hasDeposit && !hasWithdraw) {
+      continue;
+    }
+
+    hasComponentField = true;
+    const deposit = hasDeposit ? toNonNegativeNumber(record[depositKey]) : 0;
+    const withdraw = hasWithdraw ? toNonNegativeNumber(record[withdrawKey]) : 0;
+    if (deposit === null || withdraw === null) {
+      return null;
+    }
+    total += deposit - withdraw;
+  }
+
+  if (!hasComponentField || !Number.isFinite(total) || total < 0) {
+    return null;
+  }
+
+  return total;
+}
+
 /**
  * 충전 전/후 잔액으로 충전 발생 여부를 판정한다.
  *
