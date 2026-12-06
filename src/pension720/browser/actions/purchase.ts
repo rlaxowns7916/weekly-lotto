@@ -54,7 +54,22 @@ async function selectPensionAutoNumbers(page: Page, selectedGroup: PensionGroup)
   try {
     // 2. 번호 선택하기 클릭
     console.log('번호 선택하기 클릭...');
-    await page.getByRole('link', { name: '+ 번호 선택하기' }).click();
+    const selectNumberLink = page.getByRole('link', { name: '+ 번호 선택하기' });
+    const isSelectVisible = await selectNumberLink
+      .waitFor({ state: 'visible', timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+
+    if (!isSelectVisible) {
+      throw new AppError({
+        code: 'DOM_SELECTOR_NOT_VISIBLE',
+        category: 'BUSINESS',
+        retryable: false,
+        message: '연금복권720+ 구매 불가: 번호 선택 버튼이 표시되지 않았습니다 (판매 마감 또는 점검 시간대일 수 있습니다)',
+      });
+    }
+
+    await selectNumberLink.click();
 
     if (blockingDialogMessage) {
       throw new AppError({

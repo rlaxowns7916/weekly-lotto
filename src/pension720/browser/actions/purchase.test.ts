@@ -19,7 +19,9 @@ vi.mock('../../../shared/browser/context.js', () => ({
 
 import { purchasePension } from './purchase.js';
 
-function createUnavailableGroupPageMock(options: { dialogMessage?: string } = {}) {
+function createUnavailableGroupPageMock(
+  options: { dialogMessage?: string; selectButtonHidden?: boolean } = {}
+) {
   const listeners = new Map<string, Array<(arg: unknown) => Promise<void> | void>>();
 
   const page = {
@@ -41,6 +43,11 @@ function createUnavailableGroupPageMock(options: { dialogMessage?: string } = {}
     }),
     once: vi.fn(),
     getByRole: vi.fn((_role: string, opts: { name: string }) => ({
+      waitFor: vi.fn(async () => {
+        if (options.selectButtonHidden) {
+          throw new Error('Timeout: select button not visible');
+        }
+      }),
       click: vi.fn(async () => {
         if (opts.name === '+ 번호 선택하기' && options.dialogMessage) {
           const dialogHandlers = listeners.get('dialog') ?? [];
@@ -94,6 +101,19 @@ describe('pension720/browser/actions/purchase', () => {
       category: 'BUSINESS',
       retryable: false,
       message: expect.stringContaining('4조 선택 UI가 표시되지 않았습니다'),
+    });
+
+    expect((page.goto as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails immediately without retrying when the number selection button is not visible', async () => {
+    const page = createUnavailableGroupPageMock({ selectButtonHidden: true });
+
+    await expect(purchasePension(page, false, 4)).rejects.toMatchObject({
+      code: 'DOM_SELECTOR_NOT_VISIBLE',
+      category: 'BUSINESS',
+      retryable: false,
+      message: expect.stringContaining('번호 선택 버튼이 표시되지 않았습니다'),
     });
 
     expect((page.goto as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);

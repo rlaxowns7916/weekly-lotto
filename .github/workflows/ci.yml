@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
 
 # 러너 기본값은 UTC다. 동행복권은 KST 기준으로 동작하므로
 # 날짜/요일에 의존하는 로직(발행일 표시, 추첨일 당일 판정, 연금복권 조 선택)이
@@ -38,14 +39,20 @@ jobs:
       - name: Run TypeScript type check
         run: npm run typecheck
 
+      - name: Run E2E TypeScript type check
+        run: npx tsc --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --noUnusedLocals tests/utils/site-availability.ts tests/login.spec.ts tests/lotto645.spec.ts tests/pension720.spec.ts
+
       - name: Run unit tests
         run: npm test
 
   e2e-test:
-    name: E2E Tests
+    name: E2E Tests (Manual Live Site Check)
+    # 실운영 사이트(dhlottery.co.kr)는 해외 IP 차단·주말 간소화·야간 판매중단으로
+    # PR/push마다 비결정적 타임아웃이 발생하므로 수동 실행(workflow_dispatch) 시에만 수행한다.
+    if: github.event_name == 'workflow_dispatch'
     # ubuntu-latest가 Ubuntu 26으로 마이그레이션되면서 Playwright 미지원 오류가 발생하므로 24.04로 고정
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     needs: lint-and-typecheck
 
     steps:
