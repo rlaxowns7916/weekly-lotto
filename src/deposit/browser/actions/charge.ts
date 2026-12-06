@@ -65,6 +65,32 @@ async function navigateToChargePage(page: Page): Promise<void> {
 }
 
 /**
+ * 페이지에 차단 알림 팝업(.popup-wrap.on.msgPop)이 떠 있으면 즉시 비재시도 오류를 던진다.
+ * (예: 매일 23:55~00:10 은행 정기점검, 간편충전 중지 안내 등)
+ */
+async function throwIfBlockingAlert(page: Page): Promise<void> {
+  let alertText: string | null = null;
+  try {
+    const alertBody = page.locator(depositSelectors.blockingAlertBody).first();
+    if (typeof alertBody.isVisible === 'function' && (await alertBody.isVisible())) {
+      alertText = (await alertBody.textContent({ timeout: 1000 }))?.trim() ?? null;
+    }
+  } catch {
+    return;
+  }
+
+  if (alertText) {
+    const normalized = alertText.replace(/\s+/g, ' ').trim();
+    throw new AppError({
+      code: 'DEPOSIT_CHARGE_FAILED',
+      category: 'BUSINESS',
+      retryable: false,
+      message: `예치금 충전 불가 안내 팝업 감지: ${normalized}`,
+    });
+  }
+}
+
+/**
  * 충전 준비: 페이지 이동 → 금액 선택 → 충전 버튼 클릭 → 키패드 OCR
  * DRY_RUN과 실제 충전 양쪽에서 공유
  */
@@ -75,6 +101,8 @@ async function prepareChargeAndRecognize(
 ): Promise<{ digitMap: KeypadDigitMap; minConfidence: number }> {
   await navigateToChargePage(page);
 
+  await throwIfBlockingAlert(page);
+
   console.log(`충전 금액 선택: ${depositAmount.toLocaleString()}원`);
   const amountSelect = page.locator(depositSelectors.amountSelect);
   await amountSelect.waitFor({ state: 'visible', timeout: 30000 });
@@ -84,11 +112,21 @@ async function prepareChargeAndRecognize(
   const chargeBtn = page.locator(depositSelectors.chargeButton);
   await chargeBtn.waitFor({ state: 'visible', timeout: 30000 });
   console.log('충전하기 버튼 클릭...');
-  await chargeBtn.click();
+  try {
+    await chargeBtn.click();
+  } catch (error) {
+    await throwIfBlockingAlert(page);
+    throw error;
+  }
 
   console.log('키패드 대기 중...');
   const keypadContainer = page.locator(depositSelectors.keypadContainer);
-  await keypadContainer.waitFor({ state: 'visible', timeout: 30000 });
+  try {
+    await keypadContainer.waitFor({ state: 'visible', timeout: 30000 });
+  } catch (error) {
+    await throwIfBlockingAlert(page);
+    throw error;
+  }
   console.log('키패드 표시됨');
 
   const digitMap = await recognizeKeypad(page, recognizer);
