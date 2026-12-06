@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseAmountText, parseBalanceText, verifyChargeByBalance } from './balance.js';
+import {
+  extractMndpTotalAmount,
+  parseAmountText,
+  parseBalanceText,
+  verifyChargeByBalance,
+} from './balance.js';
 
 // 잔액 전용 엘리먼트는 라벨 없이 금액만 담고 있는 경우가 많다.
 describe('deposit/domain/balance > parseAmountText', () => {
@@ -116,5 +121,32 @@ describe('deposit/domain/balance > verifyChargeByBalance', () => {
     expect(verifyChargeByBalance({ before: 10000, after: 4000, amount: 20000 }).verdict).toBe(
       'unknown'
     );
+  });
+});
+
+describe('deposit/domain/balance > extractMndpTotalAmount', () => {
+  it('reads totalAmt directly when present', () => {
+    expect(extractMndpTotalAmount({ totalAmt: 20000 })).toBe(20000);
+    expect(extractMndpTotalAmount({ totalAmt: '35,000' })).toBe(35000);
+    expect(extractMndpTotalAmount({ totalAmt: 0 })).toBe(0);
+  });
+
+  it('computes total from deposit/withdraw component fields when totalAmt is absent', () => {
+    expect(
+      extractMndpTotalAmount({
+        pntDpstAmt: 1000,
+        pntTkmnyAmt: 0,
+        ncsblDpstAmt: 5000,
+        ncsblTkmnyAmt: 1000,
+        csblDpstAmt: 20000,
+        csblTkmnyAmt: 5000,
+      })
+    ).toBe(20000);
+  });
+
+  it('returns null for null, empty, or malformed payloads', () => {
+    expect(extractMndpTotalAmount(null)).toBeNull();
+    expect(extractMndpTotalAmount({})).toBeNull();
+    expect(extractMndpTotalAmount({ totalAmt: -100 })).toBeNull();
   });
 });

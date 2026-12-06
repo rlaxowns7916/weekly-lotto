@@ -10,6 +10,8 @@ interface PageMockOptions {
   bodyText?: string;
   /** 페이지 컨텍스트가 끊겨 모든 조회가 예외를 던지는 상황 */
   pageBroken?: boolean;
+  /** 사이트 cmmUtil.getUserMndp API 모의 결과 */
+  siteApiResult?: { available: boolean; data: unknown };
 }
 
 function createPageMock(options: PageMockOptions = {}) {
@@ -41,7 +43,19 @@ function createPageMock(options: PageMockOptions = {}) {
     }),
   }));
 
-  const page = { locator: locatorMock } as unknown as Page;
+  const page = {
+    locator: locatorMock,
+    ...(options.siteApiResult
+      ? {
+          evaluate: vi.fn(async () => {
+            if (options.pageBroken) {
+              throw new Error('Execution context was destroyed');
+            }
+            return options.siteApiResult;
+          }),
+        }
+      : {}),
+  } as unknown as Page;
 
   return { page, textContentCalls };
 }
@@ -85,5 +99,40 @@ describe('deposit/browser/actions/balance', () => {
     const { page } = createPageMock({ pageBroken: true });
 
     await expect(readDepositBalance(page)).resolves.toBeNull();
+  });
+
+  // 실제 mndpChrg HTML은 툴팁을 열기 전까지 #tooltipTotalAmt가 항상 '0'이다.
+  // cmmUtil.getUserMndp가 있으면 DOM placeholder '0'을 무시하고 API 값을 써야 한다.
+  it('prefers cmmUtil.getUserMndp over the unpopulated DOM placeholder 0', async () => {
+    const [firstCandidate] = depositSelectors.balanceCandidates;
+    const { page, textContentCalls } = createPageMock({
+      elementText: { [firstCandidate]: '0' },
+      siteApiResult: { available: true, data: { totalAmt: 10000 } },
+    });
+
+    await expect(readDepositBalance(page)).resolves.toBe(10000);
+    expect(textContentCalls).toEqual([]);
+  });
+
+  // API가 존재하는데 응답이 실패(null)했다면 DOM placeholder '0'을 믿으면 안 된다.
+  it('returns null instead of reading stale DOM 0 when site API fails', async () => {
+    const [firstCandidate] = depositSelectors.balanceCandidates;
+    const { page, textContentCalls } = createPageMock({
+      elementText: { [firstCandidate]: '0' },
+      siteApiResult: { available: true, data: null },
+    });
+
+    await expect(readDepositBalance(page)).resolves.toBeNull();
+    expect(textContentCalls).toEqual([]);
+  });
+
+  it('falls back to DOM candidates when cmmUtil.getUserMndp is unavailable', async () => {
+    const [firstCandidate] = depositSelectors.balanceCandidates;
+    const { page } = createPageMock({
+      elementText: { [firstCandidate]: '25,000원' },
+      siteApiResult: { available: false, data: null },
+    });
+
+    await expect(readDepositBalance(page)).resolves.toBe(25000);
   });
 });

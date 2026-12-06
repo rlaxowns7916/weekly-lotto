@@ -2,8 +2,8 @@ name: 연금복권720+ 구매
 
 on:
   schedule:
-    # 월~금 매일 01:00 UTC (10:00 KST)
-    - cron: '0 1 * * 1-5'
+    # 월~금 매일 00:47 UTC (09:47 KST) - 정각(:00) 큐 혼잡 회피
+    - cron: '47 0 * * 1-5'
 
   # 수동 실행 가능
   workflow_dispatch:
@@ -19,6 +19,7 @@ jobs:
   buy:
     # ubuntu-latest가 Ubuntu 26으로 마이그레이션되면서 Playwright 미지원 오류가 발생하므로 24.04로 고정
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
@@ -34,7 +35,13 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browsers
-        run: npx playwright install chromium --with-deps
+        run: |
+          for attempt in 1 2; do
+            timeout 300 npx playwright install chromium --with-deps && break
+            if [ "$attempt" -eq 2 ]; then exit 1; fi
+            echo "Playwright install failed or timed out; retrying in 10s..."
+            sleep 10
+          done
 
       - name: Create .env file
         run: |

@@ -40,5 +40,8 @@ export const purchaseSelectors = {
     selector: 'button.bg-2',
     text: '취소',
   },
+
+  /** 판매 중단 알림 (00:00~06:00 KST 등 비판매 시간대) */
+  salesClosedNotice: 'text=판매시간이 아닙니다',
 } as const;
 

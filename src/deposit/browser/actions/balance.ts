@@ -10,19 +10,86 @@
 
 import type { Page } from 'playwright';
 import { depositSelectors } from '../selectors.js';
-import { parseAmountText, parseBalanceText } from '../../domain/balance.js';
+import { extractMndpTotalAmount, parseAmountText, parseBalanceText } from '../../domain/balance.js';
 
 const ELEMENT_TIMEOUT_MS = 3000;
 const BODY_TIMEOUT_MS = 5000;
+const SITE_API_TIMEOUT_MS = 5000;
+
+interface SiteBalanceProbeResult {
+  available: boolean;
+  data: unknown;
+}
+
+/**
+ * 동행복권 페이지의 `cmmUtil.getUserMndp`를 통해 서버의 실제 예치금 잔액을 조회한다.
+ *
+ * mndpChrg의 `#tooltipTotalAmt` / `#navTotalAmt`는 초기 DOM이 항상 `0`이고
+ * 툴팁/햄버거 메뉴 클릭 시에만 채워지므로, DOM 대신 사이트 자체 API 헬퍼를 직접 호출한다.
+ * 키패드 모달이 열린 상태에서도 UI 조작 없이 안전하게 동작한다.
+ */
+async function probeBalanceViaSiteApi(page: Page): Promise<SiteBalanceProbeResult> {
+  if (typeof page.evaluate !== 'function') {
+    return { available: false, data: null };
+  }
+
+  try {
+    return await page.evaluate((timeoutMs: number) => {
+      const win = window as unknown as {
+        cmmUtil?: { getUserMndp?: (cb: (data: unknown) => void) => void };
+      };
+      const getUserMndp = win.cmmUtil?.getUserMndp;
+      if (typeof getUserMndp !== 'function') {
+        return { available: false, data: null };
+      }
+
+      return new Promise<SiteBalanceProbeResult>((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve({ available: true, data: null });
+          }
+        }, timeoutMs);
+
+        try {
+          getUserMndp((data: unknown) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve({ available: true, data });
+            }
+          });
+        } catch {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve({ available: true, data: null });
+          }
+        }
+      });
+    }, SITE_API_TIMEOUT_MS);
+  } catch {
+    return { available: false, data: null };
+  }
+}
 
 /**
  * 현재 페이지에서 예치금 잔액을 읽는다.
  *
- * 후보 셀렉터를 순서대로 시도하고, 모두 실패하면 본문 텍스트를 스캔한다.
+ * 1순위: 사이트의 `cmmUtil.getUserMndp` API를 직접 호출해 실제 잔액을 읽는다.
+ *        API가 존재하는데 실패/타임아웃된 경우에는 초기 DOM placeholder(`0`) 오독을 막기 위해
+ *        DOM 폴백 없이 `null`을 반환한다.
+ * 2순위: `cmmUtil`이 없는 환경(테스트 목업 등)에서는 후보 셀렉터와 본문 텍스트를 스캔한다.
  *
  * @returns 잔액(원). 어떤 경로로도 읽지 못하면 null
  */
 export async function readDepositBalance(page: Page): Promise<number | null> {
+  const apiResult = await probeBalanceViaSiteApi(page);
+  if (apiResult.available) {
+    return extractMndpTotalAmount(apiResult.data);
+  }
+
   for (const selector of depositSelectors.balanceCandidates) {
     const text = await page
       .locator(selector)

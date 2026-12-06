@@ -9,7 +9,7 @@
  */
 
 import { test, expect, Page, TestInfo } from '@playwright/test';
-import { attachNetworkGuard, skipIfSiteMaintenance } from './utils/site-availability.js';
+import { attachNetworkGuard, performTestLogin, skipIfSiteMaintenance } from './utils/site-availability.js';
 import {
   ensureDetailSearchExpanded,
   ensurePurchaseHistoryAccessible,
@@ -18,10 +18,7 @@ import {
 import { buildFailureReason, waitVisibleWithReason } from './utils/failure-diagnostics.js';
 
 // URL 상수 (모바일)
-const MAIN_URL = 'https://www.dhlottery.co.kr/main';
 const RESULT_URL = 'https://www.dhlottery.co.kr/lt645/result';
-const HOME_URL = 'https://www.dhlottery.co.kr/';
-const LOGIN_URL = 'https://www.dhlottery.co.kr/login';
 const PURCHASE_URL = 'https://ol.dhlottery.co.kr/olotto/game_mobile/game645.do';
 const PURCHASE_HISTORY_URL = 'https://www.dhlottery.co.kr/mypage/mylotteryledger';
 
@@ -42,58 +39,10 @@ const getCredentials = () => ({
   password: process.env.LOTTO_PASSWORD || '',
 });
 
-/**
- * 모바일 로그인 수행
- *
- * 이미 로그인된 상태(쿠키)면 그대로 성공 처리
- */
-async function performLogin(page: Page, testInfo: TestInfo): Promise<boolean> {
-  const { username, password } = getCredentials();
-  if (!username || !password) return false;
-
-  await page.goto(HOME_URL, { timeout: 60000 });
-  await page.waitForLoadState('domcontentloaded');
-  await page.goto(LOGIN_URL, { timeout: 60000 });
-  await page.waitForLoadState('domcontentloaded');
-  await skipIfSiteMaintenance(page, testInfo, '로그인 페이지');
-
-  // 이미 로그인된 상태인지 확인 (로그인 페이지에서 리다이렉트됨)
-  if (!page.url().includes('login') && !page.url().includes('Login')) {
-    return true;
-  }
-
-  // 아이디 입력
-  const usernameInput = page.getByRole('textbox', { name: '아이디' });
-  await usernameInput.waitFor({ state: 'visible', timeout: 30000 });
-  await usernameInput.click();
-  await usernameInput.fill(username);
-
-  // 비밀번호 입력
-  const passwordInput = page.getByRole('textbox', { name: '비밀번호' });
-  await passwordInput.fill(password);
-  await passwordInput.press('Enter');
-
-  // 로그인 결과 대기: URL 변경 또는 페이지 로드 완료까지 대기
-  await page.waitForURL((url) => !url.href.includes('login'), { timeout: 60000 })
-    .catch(() => {/* URL이 변경되지 않을 수 있음 */});
-
-  // 최종 로그인 상태 확인
-  if (!page.url().includes('login')) {
-    return true;
-  }
-
-  const isLoggedIn = await page.getByRole('button', { name: '로그아웃' })
-    .first()
-    .waitFor({ state: 'visible', timeout: 10000 })
-    .then(() => true)
-    .catch(() => false);
-
-  return isLoggedIn;
-}
-
 async function openLottoPurchasePage(page: Page, testInfo: TestInfo, context: string): Promise<void> {
   await page.goto(PURCHASE_URL, { timeout: 60000 });
   await page.waitForLoadState('domcontentloaded');
+  await skipIfSiteMaintenance(page, testInfo, context);
 
   if (!page.url().includes('game_mobile')) {
     const reason = await buildFailureReason(page, context, lottoPurchaseProbes);
@@ -183,7 +132,7 @@ test.describe('로또 6/45 모바일 구매 플로우', () => {
     test.skip(!username || !password, '환경 변수 LOTTO_USERNAME, LOTTO_PASSWORD 필요');
 
     attachNetworkGuard(page, testInfo);
-    const loggedIn = await performLogin(page, testInfo);
+    const loggedIn = await performTestLogin(page, testInfo);
     expect(loggedIn).toBeTruthy();
   });
 
@@ -317,13 +266,14 @@ test.describe('로또 6/45 구매내역 조회', () => {
     test.skip(!username || !password, '환경 변수 LOTTO_USERNAME, LOTTO_PASSWORD 필요');
 
     attachNetworkGuard(page, testInfo);
-    const loggedIn = await performLogin(page, testInfo);
+    const loggedIn = await performTestLogin(page, testInfo);
     expect(loggedIn).toBeTruthy();
   });
 
   test('구매내역 페이지로 이동할 수 있다', async ({ page }, testInfo) => {
     await page.goto(PURCHASE_HISTORY_URL, { timeout: 60000 });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
+    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => undefined);
     const accessible = ensurePurchaseHistoryAccessible(page, testInfo, '구매내역 페이지');
     if (!accessible) return;
 
@@ -332,7 +282,8 @@ test.describe('로또 6/45 구매내역 조회', () => {
 
   test('로또6/45 필터로 검색할 수 있다', async ({ page }, testInfo) => {
     await page.goto(PURCHASE_HISTORY_URL, { timeout: 60000 });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
+    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => undefined);
     const accessible = ensurePurchaseHistoryAccessible(page, testInfo, '구매내역 페이지');
     if (!accessible) return;
 
@@ -361,7 +312,8 @@ test.describe('로또 6/45 구매내역 조회', () => {
 
   test('구매 내역이 있으면 티켓 모달을 열 수 있다', async ({ page }, testInfo) => {
     await page.goto(PURCHASE_HISTORY_URL, { timeout: 60000 });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
+    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => undefined);
     const accessible = ensurePurchaseHistoryAccessible(page, testInfo, '구매내역 페이지');
     if (!accessible) return;
 

@@ -26,7 +26,7 @@ Schema-Version: SRTE-DOCS-1
 - 유효성 규칙:
   - 키패드 인식 결과는 10개 숫자 모두 confidence >= 0.70일 때 유효.
   - 비밀번호의 각 숫자가 `KeypadDigitMap`에 존재해야 입력 가능.
-  - `readDepositBalance`는 후보 셀렉터(`depositSelectors.balanceCandidates`)를 순서대로 시도하고, 모두 실패하면 본문 텍스트를 스캔한다.
+  - `readDepositBalance`는 사이트의 `cmmUtil.getUserMndp` API를 1순위로 호출해 실제 잔액을 읽는다. API가 존재하지만 실패/타임아웃된 경우 초기 DOM placeholder(`0`) 오독을 막기 위해 `null`을 반환한다. API가 없는 환경에서만 후보 셀렉터(`depositSelectors.balanceCandidates`)와 본문 텍스트를 폴백 스캔한다.
   - `readDepositBalance`는 어떤 경우에도 예외를 던지지 않고 실패 시 `null`을 반환한다.
   - 충전 성공 판정은 완료 다이얼로그가 아니라 충전 전/후 잔액 대조를 1순위 근거로 사용한다.
   - 충전 후 잔액은 페이지 재조회 후 `networkidle`까지 기다린 뒤 읽는다(잔액 자리 placeholder `0`이 비동기로 채워진다).
